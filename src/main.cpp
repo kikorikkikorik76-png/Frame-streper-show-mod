@@ -25,10 +25,12 @@ namespace {
     constexpr long TAIL = 18;
     // Как далеко назад можно двигать клик
     constexpr long MAX_BACK = 240;
-    constexpr long SNAPSHOT_EVERY = 30;
-    constexpr size_t SNAPSHOT_KEEP = 14;
-    // Сколько миллисекунд за кадр можно тратить на перепроигрыш
-    constexpr double BUDGET_MS = 6.0;
+    constexpr long SNAPSHOT_EVERY = 60;
+    constexpr size_t SNAPSHOT_KEEP = 5;
+    // Сколько миллисекунд за кадр можно тратить на перепроигрыш, только пока игрок мёртв
+    constexpr double BUDGET_MS = 12.0;
+    constexpr size_t MAX_JOBS = 80;
+    constexpr size_t MAX_MARKERS = 300;
 
     struct Snapshot {
         long step = 0;
@@ -54,6 +56,7 @@ namespace {
         long lo = 0;
         long hi = 0;
         long first = 0;
+        Ref<CCDrawNode> marker;
     };
 
     bool s_sim = false;
@@ -65,6 +68,8 @@ namespace {
     std::deque<Job> s_jobs;
     long s_pressStep = 0;
     bool s_pressOpen = false;
+    Ref<CCDrawNode> s_pendingMarker;
+    std::deque<Ref<CCDrawNode>> s_markers;
 
     std::array<int, buckets::COUNT> s_counts {};
     int s_invalid = 0;
@@ -95,26 +100,26 @@ namespace {
                 buckets::color(i, r, g, b);
                 ccColor3B color = { r, g, b };
                 // Десять строк на всю высоту экрана
-                float y = size.height * (0.93f - 0.095f * static_cast<float>(i));
+                float y = size.height * (0.94f - 0.052f * static_cast<float>(i));
 
                 auto count = CCLabelBMFont::create("0", "bigFont.fnt");
                 count->setAnchorPoint({ 0.f, .5f });
                 count->setPosition({ 6.f, y });
-                count->setScale(.4f);
+                count->setScale(.32f);
                 count->setColor(color);
                 this->addChild(count);
                 m_counts[static_cast<size_t>(i)] = count;
 
                 auto circle = CCDrawNode::create();
-                circle->drawCircle({ 0.f, 0.f }, 4.f, { 0.f, 0.f, 0.f, 0.f }, 1.4f,
+                circle->drawCircle({ 0.f, 0.f }, 3.2f, { 0.f, 0.f, 0.f, 0.f }, 1.4f,
                     { color.r / 255.f, color.g / 255.f, color.b / 255.f, 1.f }, 24);
-                circle->setPosition({ 62.f, y });
+                circle->setPosition({ 44.f, y });
                 this->addChild(circle);
 
                 auto range = CCLabelBMFont::create("", "bigFont.fnt");
                 range->setAnchorPoint({ 0.f, .5f });
-                range->setPosition({ 72.f, y });
-                range->setScale(.4f);
+                range->setPosition({ 52.f, y });
+                range->setScale(.32f);
                 range->setColor(color);
                 range->setTag(i + 1);
                 this->addChild(range);
@@ -122,7 +127,7 @@ namespace {
 
             m_note = CCLabelBMFont::create("", "chatFont.fnt");
             m_note->setAnchorPoint({ 0.f, .5f });
-            m_note->setPosition({ 6.f, size.height * 0.03f });
+            m_note->setPosition({ 6.f, size.height * 0.94f - size.height * 0.052f * 10.f });
             m_note->setScale(.55f);
             m_note->setColor({ 170, 170, 170 });
             this->addChild(m_note);
@@ -213,12 +218,42 @@ namespace {
         }
     }
 
-    void finish(int windowSteps) {
+    void paintMarker(CCDrawNode* marker, ccColor3B color, float alpha) {
+        if (!marker) return;
+        marker->clear();
+        marker->drawCircle({ 0.f, 0.f }, 6.f,
+            { color.r / 255.f, color.g / 255.f, color.b / 255.f, alpha * 0.45f }, 1.5f,
+            { color.r / 255.f, color.g / 255.f, color.b / 255.f, 1.f }, 24);
+    }
+
+    // Серый кружок появляется в момент клика, потом краснеет или зеленеет по сложности
+    void dropMarker(PlayLayer* layer) {
+        s_pendingMarker = nullptr;
+        if (!layer->m_player1 || !layer->m_player1->getParent()) return;
+        auto marker = CCDrawNode::create();
+        marker->setPosition(layer->m_player1->getPosition());
+        paintMarker(marker, { 160, 160, 160 }, 0.6f);
+        layer->m_player1->getParent()->addChild(marker, 900);
+        s_pendingMarker = marker;
+        s_markers.push_back(marker);
+        while (s_markers.size() > MAX_MARKERS) {
+            if (s_markers.front()->getParent()) s_markers.front()->removeFromParent();
+            s_markers.pop_front();
+        }
+    }
+
+    void finish(Job& job, int windowSteps) {
         if (windowSteps <= 0) {
+            if (job.marker && job.marker->getParent()) job.marker->removeFromParent();
             if (s_hud) s_hud->refresh();
             return;
         }
         int index = buckets::indexFor(windowSteps, s_fps);
+        {
+            unsigned char r, g, b;
+            buckets::color(index, r, g, b);
+            paintMarker(job.marker, { r, g, b }, 1.f);
+        }
         s_counts[static_cast<size_t>(index)]++;
         if (s_hud) s_hud->refresh();
 
@@ -245,9 +280,15 @@ namespace {
         for (auto const& snap : s_snapshots) {
             if (snap.step <= minClick) chosen = &snap;
         }
-        if (!chosen || release <= press) return;
+        if (!chosen || release <= press) {
+            if (s_pendingMarker && s_pendingMarker->getParent()) s_pendingMarker->removeFromParent();
+            s_pendingMarker = nullptr;
+            return;
+        }
 
         Job job;
+        job.marker = s_pendingMarker;
+        s_pendingMarker = nullptr;
         job.checkpoint = chosen->checkpoint;
         job.snapStep = chosen->step;
         for (auto const& event : s_events) {
@@ -260,16 +301,25 @@ namespace {
             if (job.events[i].down && job.events[i].step == press) job.pressIndex = i;
         }
         s_jobs.push_back(std::move(job));
-        if (s_jobs.size() > 6) s_jobs.pop_front();
+        if (s_jobs.size() > MAX_JOBS) {
+            if (s_jobs.front().marker && s_jobs.front().marker->getParent()) s_jobs.front().marker->removeFromParent();
+            s_jobs.pop_front();
+        }
     }
 
-    void resetRun(PlayLayer* layer) {
+    // Новая попытка: состояние попытки сбрасываем, очередь анализа остаётся
+    void resetRun() {
         s_snapshots.clear();
         s_events.clear();
-        s_jobs.clear();
         s_lastSnapshot = -1000000;
         s_pressOpen = false;
-        (void)layer;
+        s_pendingMarker = nullptr;
+    }
+
+    void resetAll() {
+        resetRun();
+        s_jobs.clear();
+        s_markers.clear();
     }
 }
 
@@ -288,6 +338,7 @@ class $modify(KKFrameLayer, GJBaseGameLayer) {
         if (down) {
             s_pressStep = step;
             s_pressOpen = true;
+            dropMarker(layer);
         } else if (s_pressOpen) {
             s_pressOpen = false;
             queueJob(s_pressStep, step);
@@ -302,7 +353,7 @@ class $modify(KKFramePlay, PlayLayer) {
         s_counts.fill(0);
         s_invalid = 0;
         s_fps = static_cast<int>(Mod::get()->getSettingValue<int64_t>("fps"));
-        resetRun(this);
+        resetAll();
 
         s_hud = Hud::create();
         if (s_hud) this->addChild(s_hud, 1000);
@@ -311,13 +362,13 @@ class $modify(KKFramePlay, PlayLayer) {
 
     void onQuit() {
         s_hud = nullptr;
-        resetRun(this);
+        resetAll();
         PlayLayer::onQuit();
     }
 
     void resetLevel() {
         PlayLayer::resetLevel();
-        resetRun(this);
+        resetRun();
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
@@ -331,30 +382,34 @@ class $modify(KKFramePlay, PlayLayer) {
 
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
-        if (s_sim || !shouldRun() || m_isPaused || !m_player1 || m_player1->m_isDead) return;
+        if (s_sim || !shouldRun() || m_isPaused || !m_player1) return;
 
         long step = stepOf(this);
-        if (step - s_lastSnapshot >= SNAPSHOT_EVERY) {
-            s_lastSnapshot = step;
-            s_snapshots.push_back({ step, this->createCheckpoint() });
-            if (s_snapshots.size() > SNAPSHOT_KEEP) s_snapshots.pop_front();
+        bool dead = m_player1->m_isDead;
+
+        if (!dead) {
+            // Время пошло назад (возврат на чекпоинт): старые снимки не годятся
+            if (step < s_lastSnapshot) resetRun();
+            if (step - s_lastSnapshot >= SNAPSHOT_EVERY) {
+                s_lastSnapshot = step;
+                s_snapshots.push_back({ step, this->createCheckpoint() });
+                if (s_snapshots.size() > SNAPSHOT_KEEP) s_snapshots.pop_front();
+            }
+            return;
         }
 
+        // Анализ идёт только пока игрок мёртв, чтобы не мешать игре
         if (s_jobs.empty()) return;
 
-        // Состояние игры сохраняем и возвращаем после проб
         Ref<CheckpointObject> live = this->createCheckpoint();
-        auto holding1 = m_player1->m_holdingButtons;
-        std::map<int, bool> holding2;
-        if (m_player2) holding2 = m_player2->m_holdingButtons;
-
         auto started = std::chrono::steady_clock::now();
         while (!s_jobs.empty()) {
             int window = 0;
             bool done = advance(this, s_jobs.front(), window);
             if (done) {
+                Job finished = std::move(s_jobs.front());
                 s_jobs.pop_front();
-                finish(window);
+                finish(finished, window);
             }
             double spent = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
             if (spent >= BUDGET_MS) break;
@@ -363,8 +418,8 @@ class $modify(KKFramePlay, PlayLayer) {
         s_sim = true;
         this->loadFromCheckpoint(live);
         s_sim = false;
-        m_player1->m_holdingButtons = holding1;
-        if (m_player2) m_player2->m_holdingButtons = holding2;
+        m_player1->m_isDead = true;
+        m_player1->setVisible(false);
     }
 };
 

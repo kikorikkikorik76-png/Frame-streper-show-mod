@@ -36,7 +36,7 @@
 		"analysis": {
 			"type": "bool",
 			"name": "Analyse clicks",
-			"description": "Replays each click a few frames earlier and later to measure its window. Turn it off if the game stutters or misbehaves.",
+			"description": "Replays each click a few frames earlier and later to measure its window. This runs while you are dead, so it does not slow down gameplay.",
 			"default": true
 		}
 	}
