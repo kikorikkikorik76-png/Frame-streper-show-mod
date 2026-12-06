@@ -297,8 +297,8 @@ class $modify(KKFrameLayer, GJBaseGameLayer) {
 };
 
 class $modify(KKFramePlay, PlayLayer) {
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
-        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
         s_counts.fill(0);
         s_invalid = 0;
         s_fps = static_cast<int>(Mod::get()->getSettingValue<int64_t>("fps"));
