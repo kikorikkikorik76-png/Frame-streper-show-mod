@@ -1,0 +1,43 @@
+{
+	"geode": "6.0.0",
+	"gd": {
+		"android": "2.2091"
+	},
+	"id": "weremant.frame-streper",
+	"name": "Frame streper",
+	"version": "v1.0.0",
+	"developer": "weremant",
+	"description": "Shows how many frames of 240 each of your clicks could be made in without dying, with a sound for every click",
+	"settings": {
+		"fps": {
+			"type": "int",
+			"name": "Frames per second",
+			"description": "The frame rate the windows are shown for. 240 is the physics rate of the game.",
+			"default": 240,
+			"min": 24,
+			"max": 1000
+		},
+		"sound": {
+			"type": "bool",
+			"name": "Click sound",
+			"description": "Play a tone for every analysed click. The easier the click, the higher the tone.",
+			"default": true
+		},
+		"volume": {
+			"type": "float",
+			"name": "Sound volume",
+			"default": 0.6,
+			"min": 0.0,
+			"max": 1.0,
+			"control": {
+				"slider": true
+			}
+		},
+		"analysis": {
+			"type": "bool",
+			"name": "Analyse clicks",
+			"description": "Replays each click a few frames earlier and later to measure its window. Turn it off if the game stutters or misbehaves.",
+			"default": true
+		}
+	}
+}
